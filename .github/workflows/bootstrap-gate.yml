@@ -1,0 +1,54 @@
+name: Bootstrap gate
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: python scripts/bootstrap_gate.py --base-ref origin/main
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bootstrap-receipt
+          path: bootstrap_receipt.json
+          if-no-files-found: error
+      - name: Summarize checks
+        if: always()
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          with open("bootstrap_receipt.json") as file:
+              receipt = json.load(file)
+          print("## Bootstrap:", receipt["status"])
+          if receipt["gate_modified"]:
+              print("\n**Gate changed — review the script and workflow.**")
+          print("\n| Check | Result |\n|---|---|")
+          for name, check in receipt["checks"].items():
+              print(f"| {name} | {'Pass' if check['passed'] else 'Fail'} |")
+          for name, count in (receipt["pytest_summary"] or {}).items():
+              print(f"| pytest {name} | {count} |")
+          PY
+
+  option-a-g0:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv run --extra ml pytest -q studies/option-a-g0/tests

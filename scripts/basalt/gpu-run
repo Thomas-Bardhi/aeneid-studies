@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -eu
+
+if (( $# == 0 )); then
+    echo "usage: gpu-run COMMAND [ARG ...]" >&2
+    exit 2
+fi
+
+log=$HOME/.local/share/aeneid/gpu_runs.tsv
+mkdir -p "$(dirname "$log")"
+exec 9>>/tmp/aeneid-basalt.lock
+if ! flock -xn 9; then
+    echo "GPU busy; waiting for the current job." >&2
+    flock -x 9 &
+    waiter=$!
+    trap 'kill "$waiter" 2>/dev/null || :; exit 130' INT TERM
+    wait "$waiter"
+fi
+
+memory() {
+    nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits \
+        2>/dev/null | paste -sd, -
+}
+
+finish() {
+    code=$?
+    trap - EXIT
+    trap '' INT TERM
+    if [[ -n ${job:-} ]]; then
+        kill -TERM -- "-$job" 2>/dev/null || kill -TERM "$job" 2>/dev/null || :
+        for _ in {1..20}; do
+            kill -0 -- "-$job" 2>/dev/null || break
+            sleep 0.1
+        done
+        kill -KILL -- "-$job" 2>/dev/null || :
+        wait "$job" 2>/dev/null || :
+    fi
+    end=$(date +%s)
+    after=$(memory)
+    printf '%s\t%s\t%d\t%s\t%s\t%s\t%d\t%s\n' \
+        "$started" "$(date -u +%FT%TZ)" "$((end-start))" "$sha" \
+        "${before:-NA}" "${after:-NA}" "$code" "${command% }" >>"$log"
+    exit "$code"
+}
+
+if [[ ! -s $log ]]; then
+    printf 'start_utc\tend_utc\tseconds\tcommit_sha\tbefore_mib\tafter_mib\texit_code\tcommand\n' >"$log"
+fi
+printf -v command '%q ' "$@"
+sha=$(git rev-parse HEAD 2>/dev/null || echo NA)
+before=$(memory)
+started=$(date -u +%FT%TZ)
+start=$(date +%s)
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+setsid -- "$@" 9>&- <&0 &
+job=$!
+wait "$job"

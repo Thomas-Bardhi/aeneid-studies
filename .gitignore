@@ -1,7 +1,9 @@
 **/data/
 **/sealed/
 **/checkpoints/
-**/*.safetensors
+*.safetensors
+reports/*/raw/
+bootstrap_receipt.json
 .env*
 !.env.example
 __pycache__/
